@@ -8,10 +8,9 @@ Sonderpädagogischen Dienst, MSD).
 Im Ordner `/werkzeuge/` liegen Werkzeuge, die nur die Lehrkraft selbst
 benutzt. Es sind keine Schüler-Apps. Für sie gelten diese Ausnahmen:
 
-> **MSD-Zeiterfassung umgezogen:** Sie wird jetzt im Projekt
-> `werkzeuge-schule/msd-zeit` gepflegt (https://werkzeuge-schule.github.io/msd-zeit/).
-> `werkzeuge/msd-zeit/` hier ist nur noch eine alte Kopie mit Umzugshinweis –
-> dort keine neuen Funktionen mehr einbauen.
+> **MSD-Zeiterfassung:** Sie liegt nicht mehr hier, sondern im eigenen Projekt
+> `werkzeuge-schule/msd-zeit` (https://werkzeuge-schule.github.io/msd-zeit/).
+> Änderungen an ihr nur dort vornehmen.
 
 - **Gestaltung:** Die Gestaltungsregeln für Schüler-Apps (Symbole, Vorlesen,
   Zahnrad mit 2 s Halten, 80-px-Knöpfe, Querformat) gelten hier nicht.
@@ -36,5 +35,3 @@ benutzt. Es sind keine Schüler-Apps. Für sie gelten diese Ausnahmen:
 - Wird eine Datei eines Werkzeugs mit Service Worker geändert, muss die
   Versionsnummer in dessen `sw.js` (Konstante `VERSION`) erhöht werden,
   sonst bekommen installierte Apps die Änderung nicht.
-- Tests für `msd-zeit` laufen mit `node werkzeuge/msd-zeit/tests/test.js`
-  (Playwright, ohne Installation weiterer Pakete).
