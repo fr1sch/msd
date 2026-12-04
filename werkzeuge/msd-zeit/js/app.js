@@ -9,7 +9,7 @@
   const S = window.MSDSpeicher;
 
   /** Muss zur Konstante VERSION in sw.js passen. */
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.1.0';
   const DATEI_FORMAT = 'msd-zeit-uebertragung';
 
   const STANDARD_TAETIGKEITEN = [
@@ -23,7 +23,7 @@
 
   const zustand = {
     eintraege: [], ausnahmen: [], taetigkeiten: [], einst: null, uhr: null, geraet: {},
-    woche: null, ansicht: 'erfassen', uebSchule: null, dauerhaft: false, bereit: false,
+    woche: null, ansicht: 'erfassen', uebSchule: null, bericht: null, dauerhaft: false, bereit: false,
   };
 
   /* ================= Hilfen ================= */
@@ -135,6 +135,7 @@
       S.wert('einstellungen'), S.wert('stoppuhr'), S.wert('geraet'),
     ]);
     const aenderungen = [];
+    for (const e of eintraege) e.taetigkeiten = R.taetigkeitenVon(e); // ältere Einträge: nur eine Tätigkeit
     zustand.eintraege = eintraege;
     zustand.ausnahmen = ausnahmen;
     zustand.taetigkeiten = taetigkeiten;
@@ -147,6 +148,7 @@
     zustand.einst = einst ? Object.assign(standardEinst(), einst) : standardEinst();
     if (!einst) aenderungen.push({ bereich: 'werte', schluessel: 'einstellungen', daten: zustand.einst });
     zustand.uhr = uhr || null;
+    if (zustand.uhr) zustand.uhr.taetigkeiten = R.taetigkeitenVon(zustand.uhr);
     zustand.geraet = geraet || { ersterStart: zeitstempel() };
     if (!geraet) aenderungen.push({ bereich: 'werte', schluessel: 'geraet', daten: zustand.geraet });
     if (aenderungen.length) await S.schreiben(aenderungen);
@@ -195,7 +197,7 @@
     const ts = zeitstempel();
     return Object.assign({
       id: R.neueId(), datum: heute(), von: '', bis: '', dauer: 0, pausenMinuten: 0,
-      quelle: 'nachgetragen', schule: '', taetigkeit: '', ustd: null, notiz: '',
+      quelle: 'nachgetragen', schule: '', taetigkeiten: [], taetigkeit: '', ustd: null, notiz: '',
       erstelltAm: ts, geaendertAm: ts, geloescht: false,
     }, daten);
   }
@@ -212,58 +214,84 @@
     return s;
   }
 
+  /** Auswahlliste für die Schule */
   function fuelleAuswahl(sel, wert) {
-    const art = sel.dataset.auswahl;
-    let namen, leer, neuText;
-    if (art === 'schule') {
-      namen = zustand.einst.schulen.slice();
-      leer = '– ohne Schule –';
-      neuText = '+ Neue Schule …';
-    } else {
-      namen = sichtbareTaet().map((t) => t.name);
-      leer = '– bitte wählen –';
-      neuText = '+ Eigene Tätigkeit …';
-    }
+    const namen = zustand.einst.schulen.slice();
     if (wert && !namen.includes(wert)) namen.push(wert);
-    sel.innerHTML = '<option value="">' + leer + '</option>' +
+    sel.innerHTML = '<option value="">– ohne Schule –</option>' +
       namen.map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') +
-      '<option value="' + NEU + '">' + neuText + '</option>';
+      '<option value="' + NEU + '">+ Neue Schule …</option>';
     sel.value = wert || '';
     sel.dataset.vorher = sel.value;
   }
-  function alleAuswahlenAuffrischen() {
-    for (const sel of $$('select[data-auswahl]')) fuelleAuswahl(sel, sel.dataset.vorher || '');
+
+  /** Tätigkeiten als Ankreuz-Knöpfe (mehrere wählbar) */
+  function fuelleChips(box, gewaehlt) {
+    gewaehlt = gewaehlt || [];
+    const namen = sichtbareTaet().map((t) => t.name);
+    for (const g of gewaehlt) if (!namen.includes(g)) namen.push(g);
+    box.innerHTML = namen.map((n) => '<label class="chip"><input type="checkbox" value="' + esc(n) + '"' +
+      (gewaehlt.includes(n) ? ' checked' : '') + '><span>' + esc(n) + '</span></label>').join('') +
+      '<button type="button" class="chip-neu">+ Eigene Tätigkeit …</button>';
+  }
+  function leseChips(box) {
+    return $$('input:checked', box).map((i) => i.value);
   }
 
-  /** "+ Neue …" in einer Auswahl: Eingabezeile im Behälter zeigen. */
+  function alleAuswahlenAuffrischen() {
+    for (const sel of $$('select[data-auswahl]')) fuelleAuswahl(sel, sel.dataset.vorher || '');
+    for (const box of $$('.chips[data-auswahl]')) fuelleChips(box, leseChips(box));
+  }
+
+  /** Eingabezeile für einen neuen Namen zeigen. fertigMit(name) wird nach dem Hinzufügen aufgerufen. */
+  function neuEingabe(behaelter, istSchule, zurueck, fertigMit) {
+    behaelter.hidden = false;
+    behaelter.innerHTML =
+      '<label>' + (istSchule ? 'Name der neuen Schule' : 'Name der neuen Tätigkeit') +
+      ' <input type="text" class="neu-name" autocomplete="off" maxlength="80"></label>' +
+      '<button type="button" class="knopf neu-ok">Hinzufügen</button>' +
+      '<button type="button" class="knopf leise neu-abbr" aria-label="Abbrechen">✕</button>';
+    const eingabe = $('.neu-name', behaelter);
+    eingabe.focus();
+    const schliessen = () => { behaelter.hidden = true; behaelter.innerHTML = ''; };
+    $('.neu-abbr', behaelter).onclick = () => { schliessen(); if (zurueck) zurueck.focus(); };
+    const ok = async () => {
+      const name = eingabe.value.trim().replace(/\s+/g, ' ');
+      if (!name) { eingabe.focus(); return; }
+      const neuerName = istSchule ? await schuleHinzu(name) : await taetHinzu(name);
+      if (!neuerName) return;
+      alleAuswahlenAuffrischen();
+      fertigMit(neuerName);
+      schliessen();
+    };
+    $('.neu-ok', behaelter).onclick = ok;
+    eingabe.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ok(); } });
+  }
+
+  /** "+ Neue Schule …" in der Schul-Auswahl */
   function bindeNeu(sel, behaelter) {
     sel.addEventListener('change', () => {
       if (sel.value !== NEU) { sel.dataset.vorher = sel.value; return; }
       sel.value = sel.dataset.vorher || '';
-      const istSchule = sel.dataset.auswahl === 'schule';
-      behaelter.hidden = false;
-      behaelter.innerHTML =
-        '<label>' + (istSchule ? 'Name der neuen Schule' : 'Name der neuen Tätigkeit') +
-        ' <input type="text" class="neu-name" autocomplete="off" maxlength="80"></label>' +
-        '<button type="button" class="knopf neu-ok">Hinzufügen</button>' +
-        '<button type="button" class="knopf leise neu-abbr" aria-label="Abbrechen">✕</button>';
-      const eingabe = $('.neu-name', behaelter);
-      eingabe.focus();
-      const fertig = () => { behaelter.hidden = true; behaelter.innerHTML = ''; };
-      $('.neu-abbr', behaelter).onclick = () => { fertig(); sel.focus(); };
-      const ok = async () => {
-        const name = eingabe.value.trim().replace(/\s+/g, ' ');
-        if (!name) { eingabe.focus(); return; }
-        const neuerName = istSchule ? await schuleHinzu(name) : await taetHinzu(name);
-        if (!neuerName) return;
-        alleAuswahlenAuffrischen();
-        fuelleAuswahl(sel, neuerName);
-        fertig();
-        sel.focus();
-      };
-      $('.neu-ok', behaelter).onclick = ok;
-      eingabe.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ok(); } });
+      neuEingabe(behaelter, true, sel, (name) => { fuelleAuswahl(sel, name); sel.focus(); });
     });
+  }
+  /** "+ Eigene Tätigkeit …" bei den Ankreuz-Knöpfen */
+  function bindeChipNeu(box, behaelter) {
+    box.addEventListener('click', (ev) => {
+      if (!ev.target.closest('.chip-neu')) return;
+      neuEingabe(behaelter, false, box, (name) => {
+        const gew = leseChips(box);
+        if (!gew.includes(name)) gew.push(name);
+        fuelleChips(box, gew);
+      });
+    });
+  }
+
+  function chipsHTML(id, titel) {
+    return '<fieldset class="feld"><legend>' + (titel || 'Tätigkeiten') +
+      ' <span class="hilfe">(eine oder mehrere)</span></legend>' +
+      '<div class="chips" id="' + id + '" data-auswahl="taetigkeiten" role="group"></div></fieldset>';
   }
 
   async function schuleHinzu(name) {
@@ -298,10 +326,9 @@
 
   function formularHTML(p) {
     return '' +
-      '<div class="felder2">' +
-      '  <label>Schule <select id="' + p + '-schule" data-auswahl="schule"></select></label>' +
-      '  <label>Tätigkeit <select id="' + p + '-taet" data-auswahl="taetigkeit"></select></label>' +
-      '</div>' +
+      '<label>Schule <select id="' + p + '-schule" data-auswahl="schule"></select></label>' +
+      '<div class="neu-zeile" id="' + p + '-sneu" hidden></div>' +
+      chipsHTML(p + '-taet') +
       '<div class="neu-zeile" id="' + p + '-neu" hidden></div>' +
       '<label>Datum <input type="date" id="' + p + '-datum"></label>' +
       '<div class="umschalter" role="radiogroup" aria-label="Art der Zeitangabe">' +
@@ -343,9 +370,9 @@
 
   function formularBinden(p) {
     fuelleAuswahl($('#' + p + '-schule'), '');
-    fuelleAuswahl($('#' + p + '-taet'), '');
-    bindeNeu($('#' + p + '-schule'), $('#' + p + '-neu'));
-    bindeNeu($('#' + p + '-taet'), $('#' + p + '-neu'));
+    fuelleChips($('#' + p + '-taet'), []);
+    bindeNeu($('#' + p + '-schule'), $('#' + p + '-sneu'));
+    bindeChipNeu($('#' + p + '-taet'), $('#' + p + '-neu'));
     for (const r of $$('input[name="' + p + '-art"]')) r.addEventListener('change', () => formularArt(p));
     for (const b of $$('[data-jetzt^="' + p + '-"]')) {
       b.addEventListener('click', () => {
@@ -357,7 +384,7 @@
 
   function formularSetzen(p, e) {
     fuelleAuswahl($('#' + p + '-schule'), e.schule || '');
-    fuelleAuswahl($('#' + p + '-taet'), e.taetigkeit || '');
+    fuelleChips($('#' + p + '-taet'), R.taetigkeitenVon(e));
     $('#' + p + '-datum').value = e.datum || heute();
     const mitZeit = !!(e.von && e.bis);
     formularArt(p, mitZeit || !e.dauer ? 'vonbis' : 'dauer');
@@ -384,12 +411,18 @@
     meldung.hidden = true;
     const d = {
       schule: $('#' + p + '-schule').value === NEU ? '' : $('#' + p + '-schule').value,
-      taetigkeit: $('#' + p + '-taet').value,
+      taetigkeiten: leseChips($('#' + p + '-taet')),
       datum: $('#' + p + '-datum').value,
       ustd: $('#' + p + '-ustd').value ? Number($('#' + p + '-ustd').value) : null,
       notiz: $('#' + p + '-notiz').value.trim(),
     };
-    if (!d.taetigkeit || d.taetigkeit === NEU) return fehlerZeigen('Bitte eine Tätigkeit wählen.', 'taet');
+    if (!d.taetigkeiten.length) {
+      fehlerZeigen('Bitte mindestens eine Tätigkeit wählen.');
+      const erstes = $('#' + p + '-taet input');
+      if (erstes) erstes.focus();
+      return null;
+    }
+    d.taetigkeit = d.taetigkeiten.join(', ');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d.datum)) return fehlerZeigen('Bitte ein Datum eintragen.', 'datum');
     if (formularArt(p) === 'vonbis') {
       d.von = $('#' + p + '-von').value;
@@ -436,7 +469,7 @@
       const e = neuerEintrag(Object.assign(d, { quelle: 'nachgetragen' }));
       if (!(await eintraegeSpeichern([e]))) return;
       geraetSpeichern({ zuletztSchule: e.schule });
-      toast('Gespeichert: ' + e.taetigkeit + ', ' + R.fmtStunden(e.dauer));
+      toast('Gespeichert: ' + R.taetigkeitText(e) + ', ' + R.fmtStunden(e.dauer));
       for (const id of ['nt-von', 'nt-bis', 'nt-pause', 'nt-h', 'nt-min', 'nt-notiz']) $('#' + id).value = '';
       $('#nt-ustd').value = '';
       renderAlles();
@@ -447,7 +480,7 @@
       if (!letzter) { toast('Es gibt noch keinen Eintrag zum Kopieren.', 'fehler'); return; }
       formularSetzen('nt', Object.assign({}, letzter, { datum: heute() }));
       toast('Letzter Eintrag übernommen – bitte prüfen und speichern.');
-      $('#nt-taet').focus();
+      $('#nt-schule').focus();
     });
   }
 
@@ -499,7 +532,7 @@
       .filter(Boolean).join(' · ');
     return '<li><button type="button" class="eintrag" data-id="' + esc(e.id) + '">' +
       '<span class="zeit">' + zeit + '</span>' +
-      '<span class="was">' + esc(e.taetigkeit) + ustd + (zusatz ? '<small>' + esc(zusatz) + '</small>' : '') + '</span>' +
+      '<span class="was">' + esc(R.taetigkeitText(e)) + ustd + (zusatz ? '<small>' + esc(zusatz) + '</small>' : '') + '</span>' +
       '<span class="dauer">' + R.fmtStunden(e.dauer) + '</span></button></li>';
   }
 
@@ -512,14 +545,15 @@
   }
 
   async function uhrStart() {
-    const taet = $('#uhr-taet').value;
-    if (!taet || taet === NEU) {
-      toast('Bitte zuerst eine Tätigkeit wählen.', 'fehler');
-      $('#uhr-taet').focus();
+    const taet = leseChips($('#uhr-taet'));
+    if (!taet.length) {
+      toast('Bitte zuerst mindestens eine Tätigkeit wählen.', 'fehler');
+      const erstes = $('#uhr-taet input');
+      if (erstes) erstes.focus();
       return;
     }
     const schule = $('#uhr-schule').value === NEU ? '' : $('#uhr-schule').value;
-    if (await uhrSpeichern({ schule, taetigkeit: taet, start: jetzt(), pausen: [], bestaetigtAm: 0 })) {
+    if (await uhrSpeichern({ schule, taetigkeiten: taet, taetigkeit: taet.join(', '), start: jetzt(), pausen: [], bestaetigtAm: 0 })) {
       geraetSpeichern({ zuletztSchule: schule });
       renderUhr();
     }
@@ -554,7 +588,7 @@
     const zeit = e.von && e.bis ? R.fmtZeit(e.von) + '–' + R.fmtUhr(e.bis) : '';
     await dialog({
       titel: 'Gespeichert',
-      html: '<p><strong>' + esc(e.taetigkeit) + '</strong><br>' + tagText(e.datum, true) + ', ' + zeit +
+      html: '<p><strong>' + esc(R.taetigkeitText(e)) + '</strong><br>' + tagText(e.datum, true) + ', ' + zeit +
         ' · ' + R.fmtStunden(e.dauer) + '</p>' +
         '<p class="leise">Möchtest du noch etwas ergänzen? Du kannst das auch überspringen.</p>' +
         '<label>Unterrichtsstunde <select id="nn-ustd">' + ustdOptionen(e.ustd) + '</select></label>' +
@@ -583,10 +617,11 @@
     const uhr = zustand.uhr;
     await dialog({
       titel: 'Tätigkeit wechseln',
-      html: '<p class="leise">„' + esc(uhr.taetigkeit) + '“ wird jetzt beendet und gespeichert. ' +
+      html: '<p class="leise">„' + esc(R.taetigkeitText(uhr)) + '“ wird jetzt beendet und gespeichert. ' +
         'Die neue Tätigkeit startet sofort.</p>' +
         '<label>Schule <select id="ws-schule" data-auswahl="schule"></select></label>' +
-        '<label>Neue Tätigkeit <select id="ws-taet" data-auswahl="taetigkeit"></select></label>' +
+        '<div class="neu-zeile" id="ws-sneu" hidden></div>' +
+        chipsHTML('ws-taet', 'Neue Tätigkeiten') +
         '<div class="neu-zeile" id="ws-neu" hidden></div>' +
         '<details><summary>Zur beendeten Tätigkeit ergänzen (optional)</summary>' +
         '<label>Unterrichtsstunde <select id="ws-ustd">' + ustdOptionen(null) + '</select></label>' +
@@ -594,17 +629,17 @@
         '</details><p class="meldung" id="ws-meldung" role="alert" hidden></p>',
       beimOeffnen: () => {
         fuelleAuswahl($('#ws-schule'), uhr.schule);
-        fuelleAuswahl($('#ws-taet'), '');
-        bindeNeu($('#ws-schule'), $('#ws-neu'));
-        bindeNeu($('#ws-taet'), $('#ws-neu'));
+        fuelleChips($('#ws-taet'), []);
+        bindeNeu($('#ws-schule'), $('#ws-sneu'));
+        bindeChipNeu($('#ws-taet'), $('#ws-neu'));
       },
       knoepfe: [
         {
           text: 'Wechseln', art: 'primaer', id: 'ws-ok',
           aktion: async () => {
-            const taet = $('#ws-taet').value;
-            if (!taet || taet === NEU) {
-              $('#ws-meldung').textContent = 'Bitte die neue Tätigkeit wählen.';
+            const taet = leseChips($('#ws-taet'));
+            if (!taet.length) {
+              $('#ws-meldung').textContent = 'Bitte mindestens eine neue Tätigkeit wählen.';
               $('#ws-meldung').hidden = false;
               return false;
             }
@@ -614,11 +649,11 @@
               ustd: $('#ws-ustd').value ? Number($('#ws-ustd').value) : null,
               notiz: $('#ws-notiz').value.trim(),
             };
-            const folge = { schule, taetigkeit: taet, start: t, pausen: [], bestaetigtAm: 0 };
+            const folge = { schule, taetigkeiten: taet, taetigkeit: taet.join(', '), start: t, pausen: [], bestaetigtAm: 0 };
             const e = await uhrBeenden(t, zusatz, folge);
             if (!e) return false;
             geraetSpeichern({ zuletztSchule: schule });
-            toast('Gespeichert: ' + e.taetigkeit + ' (' + R.fmtStunden(e.dauer) + '). Jetzt läuft: ' + taet);
+            toast('Gespeichert: ' + R.taetigkeitText(e) + ' (' + R.fmtStunden(e.dauer) + '). Jetzt läuft: ' + taet.join(', '));
             return true;
           },
         },
@@ -636,7 +671,7 @@
     try {
       const wahl = await dialog({
         titel: 'Läuft das noch?',
-        html: '<p>Die Stoppuhr für <strong>' + esc(uhr.taetigkeit) + '</strong> läuft seit ' +
+        html: '<p>Die Stoppuhr für <strong>' + esc(R.taetigkeitText(uhr)) + '</strong> läuft seit ' +
           esc(zeitpunktText(uhr.start)) + '.</p><p>Vielleicht wurde nur vergessen, sie zu stoppen?</p>',
         knoepfe: [
           { text: 'Ja, weiter', art: 'primaer', wert: 'weiter', id: 'nf-weiter' },
@@ -695,9 +730,9 @@
       const vorher = schule.dataset.gesetzt ? schule.value : (zustand.geraet.zuletztSchule || '');
       fuelleAuswahl(schule, vorher === NEU ? '' : vorher);
       schule.dataset.gesetzt = '1';
-      fuelleAuswahl($('#uhr-taet'), $('#uhr-taet').dataset.vorher || '');
+      fuelleChips($('#uhr-taet'), leseChips($('#uhr-taet')));
     } else {
-      $('#uhr-anz-taet').textContent = uhr.taetigkeit;
+      $('#uhr-anz-taet').textContent = R.taetigkeitText(uhr);
       const s = R.datumZeit(uhr.start);
       const seit = s.datum === heute() ? R.fmtUhr(s.zeit) : R.WOCHENTAGE_KURZ[R.wochentag(s.datum)] + ' ' +
         R.fmtDatumKurz(s.datum) + ', ' + R.fmtUhr(s.zeit);
@@ -721,7 +756,7 @@
     band.hidden = zustand.ansicht === 'erfassen';
     if (!band.hidden) {
       $('#hinweis-uhr-text').textContent = 'Stoppuhr ' + (R.istPausiert(uhr) ? '(Pause)' : 'läuft') + ': ' +
-        uhr.taetigkeit + ' · ' + text;
+        R.taetigkeitText(uhr) + ' · ' + text;
     }
   }
 
@@ -872,33 +907,36 @@
     const amap = R.ausnahmenMap(zustand.ausnahmen);
     const grenze = R.plusTage(R.montagVon(heute()), 6);
     const schule = zustand.uebSchule;
-    const zeilen = R.monatsUebersicht(zustand.eintraege, einst, amap, grenze, schule);
+    const zeilen = R.wochenUebersicht(zustand.eintraege, einst, amap, grenze, schule);
     const f = (m, v) => (m === null ? '–' : R.fmtStunden(m, { ohneEinheit: true, vorzeichen: v }));
+    const kwZelle = (z) => '<th scope="row"><span class="kw">KW ' + z.kw + '</span>' +
+      '<small>' + R.fmtDatumKurz(z.montag) + '–' + R.fmtDatumKurz(z.sonntag) + '</small>' +
+      (z.ausnahme ? '<small class="grund">' + esc(z.ausnahme.grund || 'Soll geändert') + '</small>' : '') + '</th>';
     let html;
     if (!zeilen.length) {
       html = '<p>Bitte in den Einstellungen Beginn und Ende des Schuljahres eintragen.</p>';
     } else if (schule !== null) {
       const sum = zeilen.reduce((s, z) => s + z.ist, 0);
       html = '<div class="tabelle-huelle"><table id="ueb-tab"><caption>Ist-Stunden für ' + esc(schule) +
-        '. Soll und Saldo gibt es nur für alle Schulen zusammen.</caption>' +
-        '<thead><tr><th scope="col">Monat</th><th scope="col">Ist (h)</th></tr></thead><tbody>' +
-        zeilen.map((z) => '<tr><td>' + R.fmtMonat(z.jahr, z.monat, true) + '</td><td>' + f(z.ist) + '</td></tr>').join('') +
+        ' nach Kalenderwochen, neueste oben. Soll und Saldo gibt es nur für alle Schulen zusammen.</caption>' +
+        '<thead><tr><th scope="col">Woche</th><th scope="col">Ist (h)</th></tr></thead><tbody>' +
+        zeilen.slice().reverse().map((z) => '<tr>' + kwZelle(z) + '<td>' + f(z.ist) + '</td></tr>').join('') +
         '</tbody><tfoot><tr><td>Summe</td><td>' + f(sum) + '</td></tr></tfoot></table></div>';
     } else {
       const gez = zeilen.filter((z) => z.gezaehlt);
       const sIst = gez.reduce((s, z) => s + z.ist, 0);
       const sSoll = gez.reduce((s, z) => s + z.soll, 0);
-      const letzter = gez.length ? gez[gez.length - 1].saldo : (einst.uebertragStunden || 0) * 60;
-      html = '<div class="tabelle-huelle"><table id="ueb-tab"><caption>Alle Werte in Stunden. Gezählt ab ' +
+      const ue = (einst.uebertragStunden || 0) * 60;
+      const letzter = gez.length ? gez[gez.length - 1].saldo : ue;
+      html = '<div class="tabelle-huelle"><table id="ueb-tab"><caption>Alle Werte in Stunden, nach Kalenderwochen, neueste oben. Gezählt ab ' +
         R.fmtDatum(R.rechenBeginn(einst)) + ' bis ' + R.fmtDatum(grenze) + ' (Ende der aktuellen Woche).</caption>' +
-        '<thead><tr><th scope="col">Monat</th><th scope="col">Ist</th><th scope="col">Soll</th>' +
+        '<thead><tr><th scope="col">Woche</th><th scope="col">Ist</th><th scope="col">Soll</th>' +
         '<th scope="col">+/−</th><th scope="col">Saldo</th></tr></thead><tbody>' +
-        '<tr><td>Übertrag</td><td></td><td></td><td></td><td class="' + vorzeichenKlasse((einst.uebertragStunden || 0) * 60) + '">' +
-        f((einst.uebertragStunden || 0) * 60, true) + '</td></tr>' +
-        zeilen.map((z) => '<tr class="' + (z.gezaehlt ? '' : 'nicht-gezaehlt') + '"><td>' + R.fmtMonat(z.jahr, z.monat, true) +
-          '</td><td>' + f(z.ist) + '</td><td>' + f(z.soll) + '</td><td class="' + vorzeichenKlasse(z.differenz || 0) + '">' +
+        zeilen.slice().reverse().map((z) => '<tr class="' + (z.gezaehlt ? '' : 'nicht-gezaehlt') + '" data-kw="' + z.jahr + '-' + z.kw + '">' +
+          kwZelle(z) + '<td>' + f(z.ist) + '</td><td>' + f(z.soll) + '</td><td class="' + vorzeichenKlasse(z.differenz || 0) + '">' +
           f(z.differenz, true) + '</td><td class="' + vorzeichenKlasse(z.saldo || 0) + '">' + f(z.saldo, true) + '</td></tr>').join('') +
-        '</tbody><tfoot><tr><td>Summe</td><td>' + f(sIst) + '</td><td>' + f(sSoll) + '</td><td>' + f(sIst - sSoll, true) +
+        '<tr><th scope="row">Übertrag</th><td></td><td></td><td></td><td class="' + vorzeichenKlasse(ue) + '">' +
+        f(ue, true) + '</td></tr></tbody><tfoot><tr><td>Summe</td><td>' + f(sIst) + '</td><td>' + f(sSoll) + '</td><td>' + f(sIst - sSoll, true) +
         '</td><td id="ueb-saldo" class="' + vorzeichenKlasse(letzter) + '">' + f(letzter, true) + '</td></tr></tfoot></table></div>';
     }
     $('#ueb-tabelle').innerHTML = html;
@@ -1125,39 +1163,230 @@
     };
   }
 
+  function herunterladen(datei) {
+    const url = URL.createObjectURL(datei);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = datei.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  /**
+   * Gibt eine Datei aus: am iPhone/Tablet über das Teilen-Menü, sonst als Download.
+   * Rückgabe: true = geteilt/heruntergeladen, false = abgebrochen.
+   */
+  async function dateiAusgeben(datei, titel) {
+    const mobil = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    if (mobil && navigator.canShare && navigator.canShare({ files: [datei] })) {
+      try {
+        await navigator.share({ files: [datei], title: titel });
+        return true;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return false;
+        if (e && e.name === 'NotAllowedError') {
+          // Nach längerer Vorbereitung verlangt Safari ein erneutes Tippen.
+          const r = await dialog({
+            titel: 'Datei ist fertig',
+            html: '<p>' + esc(datei.name) + '</p>',
+            knoepfe: [
+              {
+                text: 'Teilen oder sichern', art: 'primaer', id: 'teilen-ok',
+                aktion: async () => {
+                  try {
+                    await navigator.share({ files: [datei], title: titel });
+                    return 'ok';
+                  } catch (e2) {
+                    return e2 && e2.name === 'AbortError' ? 'abbruch' : 'download';
+                  }
+                },
+              },
+              { text: 'Abbrechen', art: 'leise', wert: 'abbruch' },
+            ],
+          });
+          if (r === 'ok') return true;
+          if (r === 'abbruch' || r === null) return false;
+        }
+      }
+    }
+    herunterladen(datei);
+    return true;
+  }
+
   async function exportieren() {
     const name = 'msd-zeit-' + heute() + '.json';
     const text = JSON.stringify(uebertragungsDaten(), null, 1);
     const datei = new File([text], name, { type: 'application/json' });
-    let geteilt = false;
-    const mobil = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    if (mobil && navigator.canShare && navigator.canShare({ files: [datei] })) {
-      try {
-        await navigator.share({ files: [datei], title: 'MSD-Zeit Übertragungsdatei' });
-        geteilt = true;
-      } catch (e) {
-        if (e && e.name === 'AbortError') return; // abgebrochen: nicht als Sicherung zählen
-      }
-    }
-    if (!geteilt) {
-      const url = URL.createObjectURL(datei);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
-    }
+    if (!(await dateiAusgeben(datei, 'MSD-Zeit Übertragungsdatei'))) return; // abgebrochen: nicht als Sicherung zählen
     await geraetSpeichern({ letzteSicherung: zeitstempel() });
     toast('Übertragungsdatei erstellt: ' + name);
     renderSicherung();
     renderErinnerung();
   }
 
+  /* ================= Bericht exportieren ================= */
+
+  function vorTagen(ts) {
+    if (!ts) return 'noch nie';
+    const tage = Math.round((R.zuDate(heute()) - R.zuDate(R.datumAus(new Date(ts)))) / 864e5);
+    const wann = tage <= 0 ? 'heute' : tage === 1 ? 'gestern' : 'vor ' + tage + ' Tagen';
+    return wann + ' (' + R.fmtDatum(R.datumAus(new Date(ts))) + ')';
+  }
+
+  function berichtStandard() {
+    const h = heute();
+    const w = R.isoWoche(h);
+    return { art: 'monat', woche: w.jahr + '-' + w.kw, monat: h.slice(0, 7), von: R.montagVon(h), bis: h, schule: null, format: 'pdf' };
+  }
+
+  /** Wochen und Monate des Schuljahres für die Auswahl */
+  function berichtListen() {
+    const e = zustand.einst;
+    const h = heute();
+    const wochen = [];
+    const beginn = e.schuljahrBeginn || h, ende = e.schuljahrEnde || h;
+    for (let mo = R.montagVon(beginn); mo <= ende; mo = R.plusTage(mo, 7)) {
+      const w = R.isoWoche(mo);
+      wochen.push({ wert: w.jahr + '-' + w.kw, text: 'KW ' + w.kw + ' · ' + R.fmtDatumKurz(mo) + '–' + R.fmtDatum(R.plusTage(mo, 6)) });
+    }
+    const monate = [];
+    for (let m = beginn.slice(0, 7); m <= ende.slice(0, 7);) {
+      const [j, mm] = m.split('-').map(Number);
+      monate.push({ wert: m, text: R.fmtMonat(j, mm - 1) });
+      m = mm === 12 ? (j + 1) + '-01' : j + '-' + R.pad2(mm + 1);
+    }
+    const hw = R.isoWoche(h);
+    if (!wochen.some((x) => x.wert === hw.jahr + '-' + hw.kw)) {
+      const mo = R.montagVon(h);
+      wochen.push({ wert: hw.jahr + '-' + hw.kw, text: 'KW ' + hw.kw + ' · ' + R.fmtDatumKurz(mo) + '–' + R.fmtDatum(R.plusTage(mo, 6)) });
+    }
+    if (!monate.some((x) => x.wert === h.slice(0, 7))) {
+      monate.push({ wert: h.slice(0, 7), text: R.fmtMonat(Number(h.slice(0, 4)), Number(h.slice(5, 7)) - 1) });
+    }
+    return { wochen, monate };
+  }
+
+  /** Zeitraum aus der Auswahl: { von, bis, text, teil } oder { fehler } */
+  function berichtZeitraum() {
+    const b = zustand.bericht;
+    const e = zustand.einst;
+    if (b.art === 'woche') {
+      const [j, kw] = b.woche.split('-').map(Number);
+      const mo = R.montagDerWoche(j, kw);
+      return { von: mo, bis: R.plusTage(mo, 6), text: 'Woche: ' + R.fmtWoche(j, kw), teil: j + '-KW' + R.pad2(kw) };
+    }
+    if (b.art === 'monat') {
+      const [j, m] = b.monat.split('-').map(Number);
+      return { von: b.monat + '-01', bis: R.datumAus(new Date(j, m, 0)), text: 'Monat: ' + R.fmtMonat(j, m - 1), teil: b.monat };
+    }
+    if (b.art === 'schuljahr') {
+      if (!e.schuljahrBeginn || !e.schuljahrEnde) return { fehler: 'Bitte in den Einstellungen das Schuljahr eintragen.' };
+      const bis = e.schuljahrEnde < heute() ? e.schuljahrEnde : heute();
+      if (bis < e.schuljahrBeginn) return { fehler: 'Das Schuljahr hat noch nicht begonnen.' };
+      return { von: e.schuljahrBeginn, bis, teil: 'Schuljahr-' + R.schuljahrText(e).replace('/', '-'),
+        text: 'Zeitraum: Schuljahr ' + R.schuljahrText(e) + ' (' + R.fmtDatum(e.schuljahrBeginn) + ' bis ' + R.fmtDatum(bis) + ')' };
+    }
+    if (!b.von || !b.bis) return { fehler: 'Bitte Beginn und Ende des Zeitraums eintragen.' };
+    if (b.von > b.bis) return { fehler: 'Der Beginn muss vor dem Ende liegen.' };
+    if (R.zuDate(b.bis) - R.zuDate(b.von) > 400 * 864e5) return { fehler: 'Bitte höchstens etwa ein Jahr wählen.' };
+    return { von: b.von, bis: b.bis, text: 'Zeitraum: ' + R.fmtDatum(b.von) + ' bis ' + R.fmtDatum(b.bis), teil: b.von + '_bis_' + b.bis };
+  }
+
+  function berichtErzeugen(z) {
+    return R.berichtDaten({
+      eintraege: zustand.eintraege, einst: zustand.einst, ausnahmen: zustand.ausnahmen,
+      von: z.von, bis: z.bis, schule: zustand.bericht.schule, zeitraumText: z.text,
+    });
+  }
+
+  function renderBericht() {
+    const b = zustand.bericht;
+    // Hinweise vor dem Export
+    let hinweise = '<div class="hinweis"><p id="ber-uebertragung">Letzte Übertragung vom anderen Gerät: <strong>' +
+      vorTagen(zustand.geraet.letzteUebertragung) + '</strong>. Einträge, die nur auf dem anderen Gerät stehen, ' +
+      'sind erst nach dem Einlesen der Übertragungsdatei im Bericht.</p></div>';
+    if (zustand.uhr) {
+      const s = R.datumZeit(zustand.uhr.start);
+      hinweise += '<div class="hinweis laeuft"><p id="ber-uhr">Gerade läuft eine Stoppuhr (' + esc(R.taetigkeitText(zustand.uhr)) +
+        ' seit ' + R.fmtUhr(s.zeit) + '). Diese Zeit ist noch nicht im Bericht – erst nach „Ende“.</p></div>';
+    }
+    $('#ber-hinweise').innerHTML = hinweise;
+
+    for (const r of $$('input[name="ber-art"]')) r.checked = r.value === b.art;
+    for (const r of $$('input[name="ber-format"]')) r.checked = r.value === b.format;
+    const listen = berichtListen();
+    $('#ber-woche').innerHTML = listen.wochen.map((w) => '<option value="' + w.wert + '">' + w.text + '</option>').join('');
+    $('#ber-woche').value = b.woche;
+    $('#ber-monat').innerHTML = listen.monate.map((m) => '<option value="' + m.wert + '">' + m.text + '</option>').join('');
+    $('#ber-monat').value = b.monat;
+    $('#ber-von').value = b.von;
+    $('#ber-bis').value = b.bis;
+    $('#ber-woche-feld').hidden = b.art !== 'woche';
+    $('#ber-monat-feld').hidden = b.art !== 'monat';
+    $('#ber-frei-feld').hidden = b.art !== 'frei';
+    const schulen = alleSchulen();
+    if (b.schule !== null && !schulen.includes(b.schule)) b.schule = null;
+    $('#ber-schule').innerHTML = '<option value="__alle__">Alle Schulen</option>' +
+      schulen.map((s) => '<option value="' + esc(s) + '">' + esc(s) + '</option>').join('');
+    $('#ber-schule').value = b.schule === null ? '__alle__' : b.schule;
+    berichtVorschau();
+  }
+
+  function berichtVorschau() {
+    const z = berichtZeitraum();
+    const el = $('#ber-vorschau');
+    $('#ber-meldung').hidden = true;
+    if (z.fehler) { el.textContent = z.fehler; return; }
+    const d = berichtErzeugen(z);
+    const n = d.eintraege.length;
+    el.textContent = z.text.replace(/^(Zeitraum|Monat|Woche): /, '') + ' · ' + (n === 1 ? '1 Eintrag' : n + ' Einträge') + ' in ' +
+      (d.wochen.length === 1 ? '1 Kalenderwoche' : d.wochen.length + ' Kalenderwochen') + ' · ' + R.fmtStunden(d.summe.ist);
+  }
+
+  function berichtAuswahlLesen() {
+    const b = zustand.bericht;
+    b.art = ($('input[name="ber-art"]:checked') || {}).value || 'monat';
+    b.format = ($('input[name="ber-format"]:checked') || {}).value || 'pdf';
+    b.woche = $('#ber-woche').value || b.woche;
+    b.monat = $('#ber-monat').value || b.monat;
+    b.von = $('#ber-von').value;
+    b.bis = $('#ber-bis').value;
+    const sch = $('#ber-schule').value;
+    b.schule = sch === '__alle__' ? null : sch;
+    $('#ber-woche-feld').hidden = b.art !== 'woche';
+    $('#ber-monat-feld').hidden = b.art !== 'monat';
+    $('#ber-frei-feld').hidden = b.art !== 'frei';
+    berichtVorschau();
+  }
+
+  async function berichtErstellen() {
+    berichtAuswahlLesen();
+    const z = berichtZeitraum();
+    const m = $('#ber-meldung');
+    if (z.fehler) { m.textContent = z.fehler; m.hidden = false; return; }
+    const b = zustand.bericht;
+    const knopf = $('#ber-erstellen');
+    knopf.disabled = true;
+    knopf.textContent = 'Wird erstellt …';
+    try {
+      const daten = berichtErzeugen(z);
+      const name = window.MSDExport.dateiname(z.teil, b.schule, b.format);
+      const datei = await window.MSDExport.erstelle(daten, b.format, name);
+      if (await dateiAusgeben(datei, 'MSD-Tätigkeitsnachweis')) toast('Bericht erstellt: ' + name);
+    } catch (e) {
+      m.textContent = 'Der Bericht konnte nicht erstellt werden: ' + (e && e.message ? e.message : e);
+      m.hidden = false;
+    } finally {
+      knopf.disabled = false;
+      knopf.textContent = 'Bericht erstellen';
+    }
+  }
+
   function gueltigerEintrag(e) {
     return e && typeof e.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.datum) && Number.isFinite(e.dauer) &&
-      typeof e.taetigkeit === 'string';
+      (typeof e.taetigkeit === 'string' || Array.isArray(e.taetigkeiten));
   }
 
   function anzahlText(n, einzahl, mehrzahl) {
@@ -1254,7 +1483,7 @@
 
   /* ================= Navigation ================= */
 
-  const ANSICHTEN = ['erfassen', 'woche', 'uebersicht', 'einstellungen'];
+  const ANSICHTEN = ['erfassen', 'woche', 'uebersicht', 'bericht', 'einstellungen'];
 
   function zeigeAnsicht() {
     let name = location.hash.replace('#', '');
@@ -1278,6 +1507,7 @@
     renderErinnerung();
     if (zustand.ansicht === 'woche') renderWoche();
     if (zustand.ansicht === 'uebersicht') renderUebersicht();
+    if (zustand.ansicht === 'bericht') renderBericht();
     if (zustand.ansicht === 'einstellungen') renderSicherung();
   }
 
@@ -1334,6 +1564,7 @@
     }
     zustand.bereit = true;
     zustand.woche = R.isoWoche(heute());
+    zustand.bericht = berichtStandard();
     S.dauerhaftAnfordern().then((ok) => {
       zustand.dauerhaft = ok;
       const el = $('#info-dauerhaft');
@@ -1343,9 +1574,9 @@
     nachtragenAufbauen();
     fuelleAuswahl($('#uhr-schule'), zustand.geraet.zuletztSchule || '');
     $('#uhr-schule').dataset.gesetzt = '1';
-    fuelleAuswahl($('#uhr-taet'), '');
-    bindeNeu($('#uhr-schule'), $('#uhr-neu'));
-    bindeNeu($('#uhr-taet'), $('#uhr-neu'));
+    fuelleChips($('#uhr-taet'), []);
+    bindeNeu($('#uhr-schule'), $('#uhr-sneu'));
+    bindeChipNeu($('#uhr-taet'), $('#uhr-neu'));
     if (zustand.geraet.zuletztSchule !== undefined) fuelleAuswahl($('#nt-schule'), zustand.geraet.zuletztSchule);
 
     $('#uhr-start').addEventListener('click', uhrStart);
@@ -1370,6 +1601,9 @@
       zustand.uebSchule = ev.target.value === '__alle__' ? null : ev.target.value;
       renderUebersicht();
     });
+
+    $('#bericht-form').addEventListener('change', berichtAuswahlLesen);
+    $('#bericht-form').addEventListener('submit', (ev) => { ev.preventDefault(); berichtErstellen(); });
 
     window.addEventListener('hashchange', zeigeAnsicht);
     document.addEventListener('visibilitychange', async () => {

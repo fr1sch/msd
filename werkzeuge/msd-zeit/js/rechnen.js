@@ -254,6 +254,165 @@
     return zeilen;
   }
 
+  /**
+   * Übersicht nach Kalenderwochen des Schuljahres (bis zur Woche, die "grenze" enthält).
+   * schule: null = alle Schulen (mit Soll und Saldo); sonst nur Ist dieser Schule.
+   */
+  function wochenUebersicht(eintraege, einst, amap, grenze, schule) {
+    const zeilen = [];
+    if (!einst.schuljahrBeginn || !einst.schuljahrEnde) return zeilen;
+    const beginn = rechenBeginn(einst);
+    const letzter = grenze < einst.schuljahrEnde ? grenze : einst.schuljahrEnde;
+    let saldo = (einst.uebertragStunden || 0) * 60;
+    for (let mo = montagVon(einst.schuljahrBeginn); mo <= letzter; mo = plusTage(mo, 7)) {
+      const so = plusTage(mo, 6);
+      const w = isoWoche(mo);
+      const z = { jahr: w.jahr, kw: w.kw, montag: mo, sonntag: so, ist: null, soll: null, differenz: null, saldo: null,
+        gezaehlt: false, ausnahme: amap.get(wochenId(w.jahr, w.kw)) || null };
+      if (schule !== null && schule !== undefined) {
+        z.ist = istZeitraum(eintraege, mo, so, { schule });
+      } else if (so >= beginn) {
+        z.ist = istZeitraum(eintraege, mo, so, { einst });
+        z.soll = sollZeitraum(mo, so, einst, amap);
+        z.differenz = z.ist - z.soll;
+        saldo += z.differenz;
+        z.saldo = saldo;
+        z.gezaehlt = true;
+      } else {
+        z.ist = istZeitraum(eintraege, mo, so);
+      }
+      zeilen.push(z);
+    }
+    return zeilen;
+  }
+
+  /* ---------- Tätigkeiten eines Eintrags ---------- */
+
+  /** Liste der Tätigkeiten (neu: Feld "taetigkeiten"; ältere Einträge: Feld "taetigkeit") */
+  function taetigkeitenVon(e) {
+    if (e && Array.isArray(e.taetigkeiten) && e.taetigkeiten.length) return e.taetigkeiten.slice();
+    return e && e.taetigkeit ? [e.taetigkeit] : [];
+  }
+  function taetigkeitText(e) {
+    return taetigkeitenVon(e).join(', ');
+  }
+
+  /* ---------- Bericht (Tätigkeitsnachweis) ---------- */
+
+  /** 40 → "40", 40.5 → "40,5" */
+  function fmtZahlKurz(z) {
+    if (z === null || z === undefined || z === '') return '';
+    return String(Math.round(z * 100) / 100).replace('.', ',');
+  }
+  function schuljahrText(einst) {
+    const j = Number(String(einst.schuljahrBeginn || '').slice(0, 4));
+    return j ? j + '/' + pad2((j + 1) % 100) : '';
+  }
+
+  /**
+   * Stellt den Inhalt des Tätigkeitsnachweises zusammen – unabhängig vom Format.
+   * opt: { eintraege, einst, ausnahmen, von, bis, schule (null = alle), zeitraumText }
+   */
+  function berichtDaten(opt) {
+    const einst = opt.einst;
+    const amap = ausnahmenMap(opt.ausnahmen);
+    const von = opt.von, bis = opt.bis;
+    const schule = opt.schule === undefined ? null : opt.schule;
+    const passt = (e) => schule === null || e.schule === schule;
+    const imZeitraum = sortiereEintraege(aktive(opt.eintraege).filter((e) => e.datum >= von && e.datum <= bis && passt(e)));
+    const schulenImBericht = [...new Set(imZeitraum.map((e) => e.schule).filter(Boolean))];
+    const mitSchule = schule === null && schulenImBericht.length > 1;
+
+    let titel;
+    if (schule) titel = 'MSD-Einsatz an der ' + schule + ' im Schuljahr ' + schuljahrText(einst);
+    else titel = 'MSD-Einsatz im Schuljahr ' + schuljahrText(einst) +
+      (schulenImBericht.length ? ' (' + (schulenImBericht.length > 1 ? 'Schulen: ' : 'Schule: ') + schulenImBericht.join(', ') + ')' : '');
+    const person = [einst.name, einst.amt].filter(Boolean).join(', ');
+    let stunden = '';
+    if (einst.urStunden !== null && einst.urStunden !== undefined && einst.urStunden !== '') {
+      stunden = '(' + fmtZahlKurz(einst.urStunden) + ' UR-Stunden = ' + fmtZahlKurz(einst.sollWocheStunden) + ' Zeitstunden pro Woche)';
+    } else if (einst.sollWocheStunden) {
+      stunden = '(' + fmtZahlKurz(einst.sollWocheStunden) + ' Zeitstunden pro Woche)';
+    }
+
+    const wochen = [];
+    for (let mo = montagVon(von); mo <= bis; mo = plusTage(mo, 7)) {
+      const so = plusTage(mo, 6);
+      const a = mo < von ? von : mo;
+      const b = so > bis ? bis : so;
+      const w = isoWoche(mo);
+      const ausnahme = amap.get(wochenId(w.jahr, w.kw)) || null;
+      const eintraegeWoche = imZeitraum.filter((e) => e.datum >= a && e.datum <= b);
+      const tage = [];
+      for (let d = a; d <= b; d = plusTage(d, 1)) {
+        const liste = eintraegeWoche.filter((e) => e.datum === d);
+        if (wochentag(d) > 4 && !liste.length) continue; // Wochenende nur mit Einträgen
+        const bl = bloecke(liste);
+        const zeiten = bl.bloecke.map((x) => fmtZeit(x.von) + '–' + fmtUhr(x.bis));
+        if (bl.ohneZeit) zeiten.push('+ ' + fmtStunden(bl.ohneZeit));
+        const taet = [];
+        for (const e of liste) {
+          const namen = taetigkeitenVon(e);
+          const std = e.ustd ? ' (' + e.ustd + '. Std.)' : '';
+          namen.forEach((n, i) => {
+            let zeile = n + std;
+            if (i === namen.length - 1) {
+              if (mitSchule && e.schule) zeile += ' · ' + e.schule;
+              if (e.notiz) zeile += ' – ' + e.notiz;
+            }
+            taet.push(zeile);
+          });
+        }
+        tage.push({ datum: d, wochentag: WOCHENTAGE[wochentag(d)], datumText: fmtDatum(d), minuten: summe(liste), zeiten, taetigkeiten: taet });
+      }
+      if (!tage.length) continue;
+      const ist = istZeitraum(opt.eintraege, a, b, { schule });
+      const istAlle = istZeitraum(opt.eintraege, a, b);
+      const soll = sollZeitraum(a, b, einst, amap);
+      const differenz = istZeitraum(opt.eintraege, a, b, { einst }) - soll;
+      const saldo = saldoBis(b, opt.eintraege, einst, amap);
+      const erster = tage[0].datum, letzterTag = tage[tage.length - 1].datum;
+      let zeile;
+      const klammer = fmtStunden(differenz, { vorzeichen: true }) + ' diese Woche; Saldo gesamt ' + fmtStunden(saldo, { vorzeichen: true });
+      if (schule !== null) {
+        zeile = 'Wochenarbeitszeit in Zeitstunden an dieser Schule: ' + fmtStunden(ist) +
+          ' (alle Schulen: ' + fmtStunden(istAlle) + '; ' + klammer + ')';
+      } else {
+        zeile = 'Wochenarbeitszeit in Zeitstunden: ' + fmtStunden(ist) + ' (' + klammer + ')';
+      }
+      if (ausnahme) zeile += ' – Sollzeit in dieser Woche ' + fmtStunden(ausnahme.sollStunden * 60) + ': ' + (ausnahme.grund || 'geändert');
+      wochen.push({
+        jahr: w.jahr, kw: w.kw, von: a, bis: b,
+        titel: 'KW ' + w.kw + ' vom ' + fmtDatumKurz(erster) + ' bis ' + fmtDatum(letzterTag),
+        grund: ausnahme ? (ausnahme.grund || 'geändert') : null,
+        ohneTabelle: !eintraegeWoche.length && !!ausnahme,
+        tage, ist, istAlle, soll, differenz, saldo, zeile,
+      });
+    }
+
+    const ist = istZeitraum(opt.eintraege, von, bis, { schule });
+    const istAlle = istZeitraum(opt.eintraege, von, bis);
+    const soll = sollZeitraum(von, bis, einst, amap);
+    const differenz = istZeitraum(opt.eintraege, von, bis, { einst }) - soll;
+    const saldo = saldoBis(bis, opt.eintraege, einst, amap);
+    const summen = [];
+    if (schule !== null) {
+      summen.push(['Summe des Zeitraums an dieser Schule', ist]);
+      summen.push(['Summe des Zeitraums (alle Schulen)', istAlle]);
+    } else {
+      summen.push(['Summe des Zeitraums', ist]);
+    }
+    summen.push(['Soll', soll], ['Differenz', differenz], ['Saldo gesamt (inkl. Übertrag) zum ' + fmtDatum(bis), saldo]);
+
+    return {
+      titel, person, stunden, zeitraum: opt.zeitraumText || ('Zeitraum: ' + fmtDatum(von) + ' bis ' + fmtDatum(bis)),
+      von, bis, schule, wochen, eintraege: imZeitraum,
+      summe: { ist, istAlle, soll, differenz, saldo },
+      summen: summen.map(([text, min]) => ({ text, minuten: min,
+        wert: fmtStunden(min, { vorzeichen: text === 'Differenz' || text.startsWith('Saldo') }) })),
+    };
+  }
+
   /* ---------- Stoppuhr ---------- */
 
   /** Pausenzeit in ms bis zum Zeitpunkt "bis" (offene Pause läuft bis "bis") */
@@ -294,7 +453,8 @@
       dauer: Math.max(0, Math.round((b - a) / minute) - pause),
       quelle: 'stoppuhr',
       schule: uhr.schule,
-      taetigkeit: uhr.taetigkeit,
+      taetigkeiten: taetigkeitenVon(uhr),
+      taetigkeit: taetigkeitText(uhr),
     };
   }
   /** Soll nachgefragt werden „Läuft das noch?“ (über 8 Stunden oder über Mitternacht) */
@@ -366,6 +526,7 @@
     fmtStunden, fmtZeit, fmtUhr, fmtDatum, fmtDatumKurz, fmtMonat, fmtWoche, leseZahl,
     aktive, sortiereEintraege, summe, bloecke,
     rechenBeginn, ausnahmenMap, sollWoche, sollTag, sollZeitraum, istZeitraum, saldoBis, wochenZahlen, monatsUebersicht,
+    wochenUebersicht, taetigkeitenVon, taetigkeitText, fmtZahlKurz, schuljahrText, berichtDaten,
     pausenMs, vergangenMs, istPausiert, fmtUhrzeitDauer, eintragAusUhr, sollNachfragen,
     zusammenfuehren, neueId,
   };
