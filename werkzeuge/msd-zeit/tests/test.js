@@ -8,7 +8,19 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { execFileSync } = require('child_process');
 const { starte } = require('./server.js');
+
+/** Prüft, ob ein Hilfsprogramm (z. B. pdftotext) vorhanden ist. */
+function hatProgramm(name) {
+  try { execFileSync('which', [name], { stdio: 'ignore' }); return true; } catch (e) { return false; }
+}
+/** Text aus einer Word-Datei (word/document.xml) */
+function wordText(datei) {
+  const xml = execFileSync('unzip', ['-p', datei, 'word/document.xml']).toString('utf8');
+  return xml.replace(/<\/w:p>/g, '\n').replace(/<w:tab\/>/g, '\t').replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+}
 
 const WURZEL = path.resolve(__dirname, '..');
 const PORT = 8766;
@@ -68,7 +80,7 @@ async function einstellungen(page, werte) {
 async function nachtragen(page, e) {
   await page.goto(URL_APP + '#erfassen');
   await page.selectOption('#nt-schule', e.schule === undefined ? SCHULE : e.schule);
-  await page.selectOption('#nt-taet', e.taet);
+  await waehleTaet(page, '#nt-taet', e.taet);
   await page.fill('#nt-datum', e.datum);
   if (e.dauerH !== undefined) {
     await page.click('text=Dauer');
@@ -92,9 +104,16 @@ async function nachtragen(page, e) {
 async function uhrStarten(page, taet) {
   await page.goto(URL_APP + '#erfassen');
   await page.selectOption('#uhr-schule', SCHULE);
-  await page.selectOption('#uhr-taet', taet);
+  await waehleTaet(page, '#uhr-taet', taet);
   await page.click('#uhr-start');
   await page.waitForSelector('#uhr-ende', { state: 'visible' });
+}
+/** Kreuzt genau diese Tätigkeiten an (Name oder Liste von Namen). */
+async function waehleTaet(page, box, namen) {
+  namen = [].concat(namen);
+  await page.waitForSelector(box + ' .chip');
+  for (const cb of await page.$$(box + ' input[type="checkbox"]:checked')) await cb.uncheck();
+  for (const n of namen) await page.check(box + ' input[value="' + n + '"]');
 }
 async function vorspulen(page, minuten) {
   await page.clock.fastForward(minuten * 60000);
@@ -154,7 +173,7 @@ const FAELLE = {
     await textIst(page, '#heute-summe', '1,75 h');
 
     // ungültig: bis vor von
-    await page.selectOption('#nt-taet', 'Telefonat');
+    await waehleTaet(page, '#nt-taet', 'Telefonat');
     await page.click('#nachtragen .umschalter >> text=von–bis');
     await page.fill('#nt-von', '10:00');
     await page.fill('#nt-bis', '09:00');
@@ -163,23 +182,68 @@ const FAELLE = {
     await ctx.close();
   },
 
-  async 'Eigene Tätigkeit und Letzten Eintrag kopieren'(g) {
+  async 'Mehrere Tätigkeiten, eigene Tätigkeit, letzten Eintrag kopieren'(g) {
     const { ctx, page } = await neueSeite(g, '2026-03-02T15:00:00+01:00');
     await schuleAnlegen(page);
     await page.goto(URL_APP + '#erfassen');
-    await page.selectOption('#nt-taet', '__neu__');
+    // eigene Tätigkeit anlegen: wird sofort angekreuzt und dauerhaft übernommen
+    await page.click('#nt-taet .chip-neu');
     await page.fill('#nt-neu .neu-name', 'Netzwerktreffen');
     await page.click('#nt-neu .neu-ok');
     await page.waitForSelector('#nt-neu', { state: 'hidden' });
-    assert.strictEqual(await page.inputValue('#nt-taet'), 'Netzwerktreffen');
+    assert.ok(await page.isChecked('#nt-taet input[value="Netzwerktreffen"]'));
     const z = await zustand(page);
     assert.ok(z.taetigkeiten.some((t) => t.name === 'Netzwerktreffen'), 'dauerhaft übernommen');
-    assert.ok(await page.$('#uhr-taet option[value="Netzwerktreffen"]'), 'auch in der Stoppuhr-Auswahl');
-    await nachtragen(page, { taet: 'Netzwerktreffen', datum: '2026-03-02', von: '13:00', bis: '14:00' });
+    assert.ok(await page.$('#uhr-taet input[value="Netzwerktreffen"]'), 'auch bei der Stoppuhr');
+    // ohne Tätigkeit: Meldung
+    await waehleTaet(page, '#nt-taet', []);
+    await page.fill('#nt-von', '10:00');
+    await page.fill('#nt-bis', '11:00');
+    await page.click('#nt-speichern');
+    assert.ok((await page.textContent('#nt-meldung')).includes('mindestens eine Tätigkeit'));
+    // drei Tätigkeiten in einem Eintrag
+    await nachtragen(page, { taet: ['Elterngespräch', 'Beratung Lehrkraft', 'Netzwerktreffen'], datum: '2026-03-02', von: '13:00', bis: '14:00', ustd: 6 });
+    const [e] = await aktiveEintraege(page);
+    assert.deepStrictEqual(e.taetigkeiten, ['Elterngespräch', 'Beratung Lehrkraft', 'Netzwerktreffen']);
+    assert.ok((await page.textContent('#heute-liste')).includes('Elterngespräch, Beratung Lehrkraft, Netzwerktreffen (6. Std.)'));
+    if (BILDER) await page.screenshot({ path: path.join(BILDER, 'mehrfach-' + g.name + '.png'), fullPage: true });
+    // kopieren übernimmt alle Tätigkeiten
     await page.click('#nt-kopieren');
-    assert.strictEqual(await page.inputValue('#nt-taet'), 'Netzwerktreffen');
+    assert.deepStrictEqual(await page.$$eval('#nt-taet input:checked', (l) => l.map((i) => i.value)),
+      ['Elterngespräch', 'Beratung Lehrkraft', 'Netzwerktreffen']);
     assert.strictEqual(await page.inputValue('#nt-von'), '13:00');
     assert.strictEqual(await page.inputValue('#nt-schule'), SCHULE);
+    // bearbeiten: eine Tätigkeit abwählen
+    await page.click('#heute-liste .eintrag');
+    await page.waitForSelector('#dialog[open]');
+    await page.uncheck('#be-taet input[value="Netzwerktreffen"]');
+    await page.click('#be-speichern');
+    await page.waitForSelector('#dialog', { state: 'hidden' });
+    await page.waitForFunction(() => window.MSDApp.zustand.eintraege[0].taetigkeiten.length === 2);
+    // Stoppuhr mit zwei Tätigkeiten
+    await uhrStarten(page, ['Hospitation', 'Diagnostik']);
+    assert.strictEqual(await page.textContent('#uhr-anz-taet'), 'Diagnostik, Hospitation');
+    await vorspulen(page, 20);
+    await page.click('#uhr-ende');
+    await page.click('#nn-ueberspringen');
+    const uhrE = (await aktiveEintraege(page)).find((x) => x.quelle === 'stoppuhr');
+    assert.deepStrictEqual(uhrE.taetigkeiten, ['Diagnostik', 'Hospitation']);
+    await ctx.close();
+  },
+
+  async 'Ältere Einträge mit nur einer Tätigkeit werden übernommen'(g) {
+    const { ctx, page } = await neueSeite(g, '2026-03-02T15:00:00+01:00');
+    // Eintrag im alten Format (Version 1.0: nur Feld "taetigkeit") direkt in die Datenbank schreiben
+    await page.evaluate(() => window.MSDSpeicher.schreiben([{ bereich: 'eintraege', daten: {
+      id: 'alt-1', datum: '2026-03-02', von: '08:00', bis: '09:00', dauer: 60, pausenMinuten: 0, quelle: 'nachgetragen',
+      schule: '', taetigkeit: 'Ablage', ustd: null, notiz: '', erstelltAm: '2026-03-02T07:00:00.000Z',
+      geaendertAm: '2026-03-02T07:00:00.000Z', geloescht: false } }]));
+    await page.reload();
+    await page.waitForSelector('#heute-liste .eintrag');
+    assert.ok((await page.textContent('#heute-liste')).includes('Ablage'));
+    await page.click('#heute-liste .eintrag');
+    await page.waitForSelector('#dialog[open]');
+    assert.ok(await page.isChecked('#be-taet input[value="Ablage"]'));
     await ctx.close();
   },
 
@@ -218,7 +282,7 @@ const FAELLE = {
     await vorspulen(page, 60);
     await page.click('#uhr-wechseln');
     await page.waitForSelector('#dialog[open]');
-    await page.selectOption('#ws-taet', 'Diagnostik');
+    await waehleTaet(page, '#ws-taet', 'Diagnostik');
     await page.click('#ws-ok');
     await page.waitForSelector('#dialog', { state: 'hidden' });
     await textIst(page, '#uhr-anz-taet', 'Diagnostik');
@@ -345,7 +409,9 @@ const FAELLE = {
     await page.goto(URL_APP + '#uebersicht');
     await textIst(page, '#ueb-saldo', '−29,00');
     const tab = await page.textContent('#ueb-tab');
-    assert.ok(tab.includes('März 2026') && tab.includes('Sept. 2025'), tab);
+    assert.ok(tab.includes('KW 10') && tab.includes('KW 31') && !tab.includes('März'), tab);
+    const kw10 = await page.textContent('#ueb-tab tr[data-kw="2026-10"]');
+    assert.ok(kw10.includes('8,50') && kw10.includes('40,00') && kw10.includes('−31,50') && kw10.includes('−29,00'), kw10);
     await page.selectOption('#ueb-schule', SCHULE);
     const tabSchule = await page.textContent('#ueb-tab');
     assert.ok(tabSchule.includes('Summe') && tabSchule.includes('7,50'), tabSchule); // 4,25+0,75+1,5+1 (ohne Diagnostik)
@@ -424,6 +490,176 @@ const FAELLE = {
     await ctx.close();
   },
 
+  async 'Bericht exportieren: Excel, Word, PDF über drei Wochen mit Ferienwoche'(g) {
+    const { ctx, page } = await neueSeite(g, '2026-03-20T08:00:00+01:00');
+    await schuleAnlegen(page);
+    await page.fill('#sch-neu', 'MS Beispielhausen');
+    await page.click('#sch-hinzu');
+    await page.waitForSelector('#schulen-liste >> text=MS Beispielhausen');
+    await page.fill('#es-name', 'Erika Mustermann');
+    await page.fill('#es-amt', 'Sonderschullehrerin');
+    await page.fill('#es-ur', '24');
+    await einstellungen(page, { soll: '40', uebertrag: '2,5', art: 'plus', stichtag: '2026-03-02', beginn: '2025-08-01', ende: '2026-07-31' });
+    // KW 10: nachgetragen (von–bis und reine Dauer), zwei Schulen
+    await nachtragen(page, { taet: 'EF (Einzelförderung)', datum: '2026-03-02', von: '08:00', bis: '12:15', ustd: 1, notiz: 'A. B.' });
+    await nachtragen(page, { taet: 'Telefonat', datum: '2026-03-02', von: '12:15', bis: '13:00' });
+    await nachtragen(page, { taet: 'Bericht/Gutachten', datum: '2026-03-02', dauerH: '1', dauerMin: '30' });
+    await nachtragen(page, { taet: ['Diagnostik', 'Hospitation'], datum: '2026-03-03', von: '09:00', bis: '11:00', schule: 'MS Beispielhausen' });
+    // KW 11: Ferien (Soll 0)
+    await page.goto(URL_APP + '#woche');
+    await page.click('#woche-zurueck');
+    await textIst(page, '#woche-titel', 'KW 11 vom 09.03. bis 15.03.2026');
+    await page.click('#soll-aendern');
+    await page.check('input[name="sa-art"][value="null"]');
+    await page.selectOption('#sa-grund', 'Ferien');
+    await page.click('#sa-ok');
+    await textIst(page, '#w-soll', '0,00 h');
+    // KW 12: reine Dauer am Montag, Stoppuhr am Freitag mit Wechsel
+    await nachtragen(page, { taet: 'Dienstliche E-Mails', datum: '2026-03-16', dauerH: '2' });
+    await uhrStarten(page, 'EF (Einzelförderung)');
+    await vorspulen(page, 60);
+    await page.click('#uhr-wechseln');
+    await waehleTaet(page, '#ws-taet', 'Beratung Lehrkraft');
+    await page.click('#ws-ok');
+    await page.waitForSelector('#dialog', { state: 'hidden' });
+    await vorspulen(page, 60);
+    await page.click('#uhr-ende');
+    await page.click('#nn-ueberspringen');
+    // Stoppuhr läuft noch einmal: Hinweis im Bericht
+    await uhrStarten(page, 'Ablage');
+
+    await page.goto(URL_APP + '#bericht');
+    await page.waitForSelector('#ber-uhr');
+    assert.ok((await page.textContent('#ber-uhr')).includes('noch nicht im Bericht'));
+    assert.ok((await page.textContent('#ber-uebertragung')).includes('noch nie'));
+    await page.check('input[name="ber-art"][value="frei"]');
+    await page.fill('#ber-von', '2026-03-02');
+    await page.fill('#ber-bis', '2026-03-20');
+    await page.dispatchEvent('#ber-bis', 'change');
+    await page.waitForFunction(() => document.querySelector('#ber-vorschau').textContent.includes('7 Einträge in 3 Kalenderwochen'));
+    if (BILDER) await page.screenshot({ path: path.join(BILDER, 'bericht-' + g.name + '.png'), fullPage: true });
+
+    const ordner = fs.mkdtempSync(path.join(os.tmpdir(), 'msd-bericht-'));
+    const erstelle = async (format) => {
+      await page.check('input[name="ber-format"][value="' + format + '"]');
+      const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#ber-erstellen')]);
+      const ziel = path.join(ordner, dl.suggestedFilename());
+      await dl.saveAs(ziel);
+      return { name: dl.suggestedFilename(), datei: ziel };
+    };
+
+    // ---------- Excel ----------
+    const x = await erstelle('excel');
+    assert.strictEqual(x.name, 'MSD-Taetigkeitsnachweis_2026-03-02_bis_2026-03-20_alle-Schulen.xlsx');
+    const XLSX = require(path.join(WURZEL, 'lib/xlsx.mini.min.js'));
+    const wb = XLSX.read(fs.readFileSync(x.datei), { type: 'buffer', cellNF: true });
+    assert.deepStrictEqual(wb.SheetNames, ['Einträge', 'Wochen', 'Kopf']);
+    const ein = XLSX.utils.sheet_to_json(wb.Sheets['Einträge'], { header: 1 });
+    assert.deepStrictEqual(ein[0], ['Datum', 'KW', 'Wochentag', 'von', 'bis', 'Stunden', 'Pause (min)', 'Schule', 'Tätigkeit', 'Std.', 'Notiz']);
+    assert.strictEqual(ein.length, 8, '7 Einträge + Kopfzeile');
+    const ef = ein.find((r) => r[8] === 'EF (Einzelförderung)' && r[3] === '08.00');
+    assert.strictEqual(typeof ef[0], 'number', 'Datum als echte Zahl');
+    assert.strictEqual(wb.Sheets['Einträge'].A2.z, 'dd.mm.yyyy');
+    assert.strictEqual(ef[5], 4.25, 'Stunden als echte Zahl');
+    assert.deepStrictEqual([ef[1], ef[2], ef[4], ef[7], ef[9], ef[10]], [10, 'Montag', '12.15', SCHULE, 1, 'A. B.']);
+    assert.ok(ein.some((r) => r[8] === 'Diagnostik; Hospitation' && r[7] === 'MS Beispielhausen'));
+    const dauerZeile = ein.find((r) => r[8] === 'Bericht/Gutachten');
+    assert.strictEqual(dauerZeile[3], undefined, 'reine Dauer: kein von');
+    assert.strictEqual(dauerZeile[5], 1.5);
+    const wo = XLSX.utils.sheet_to_json(wb.Sheets['Wochen'], { header: 1 });
+    assert.deepStrictEqual(wo[0].slice(4), ['Ist (h)', 'Soll (h)', 'Differenz (h)', 'Saldo gesamt (h)', 'Grund für geändertes Soll']);
+    assert.deepStrictEqual(wo.slice(1, 4).map((r) => [r[1], r[4], r[5], r[6], r[7], r[8]]), [
+      [10, 8.5, 40, -31.5, -29, undefined],
+      [11, 0, 0, 0, -29, 'Ferien'],
+      [12, 4, 40, -36, -65, undefined],
+    ]);
+    assert.strictEqual(wb.Sheets['Wochen'].E5.f, 'SUM(E2:E4)', 'Summe als Formel');
+    assert.strictEqual(wo[4][4], 12.5);
+    assert.strictEqual(wo[4][7], -65);
+    const kopf = XLSX.utils.sheet_to_json(wb.Sheets['Kopf'], { header: 1 });
+    assert.strictEqual(kopf[0][0], 'MSD-Einsatz im Schuljahr 2025/26 (Schulen: GS Musterstadt, MS Beispielhausen)');
+    assert.strictEqual(kopf[1][0], 'Erika Mustermann, Sonderschullehrerin');
+    assert.strictEqual(kopf[2][0], '(24 UR-Stunden = 40 Zeitstunden pro Woche)');
+
+    // ---------- Word ----------
+    const w = await erstelle('word');
+    assert.strictEqual(w.name, 'MSD-Taetigkeitsnachweis_2026-03-02_bis_2026-03-20_alle-Schulen.docx');
+    const wt = wordText(w.datei);
+    for (const erwartet of [
+      'MSD-Einsatz im Schuljahr 2025/26', 'Erika Mustermann, Sonderschullehrerin', '(24 UR-Stunden = 40 Zeitstunden pro Woche)',
+      'Zeitraum: 02.03.2026 bis 20.03.2026', 'KW 10 vom 02.03. bis 06.03.2026', 'Stunden: 6,50 h', '08.00–13.00 Uhr', '+ 1,50 h',
+      'EF (Einzelförderung) (1. Std.) · GS Musterstadt – A. B.', 'Hospitation · MS Beispielhausen',
+      'Wochenarbeitszeit in Zeitstunden: 8,50 h (−31,50 h diese Woche; Saldo gesamt −29,00 h)',
+      'KW 11 vom 09.03. bis 13.03.2026', 'Sollzeit in dieser Woche 0,00 h: Ferien',
+      'KW 12 vom 16.03. bis 20.03.2026', '08.00–10.00 Uhr', '+ 2,00 h', 'Summe des Zeitraums', '12,50 h', '80,00 h', '−67,50 h', '−65,00 h']) {
+      assert.ok(wt.includes(erwartet), 'Word enthält nicht: ' + erwartet);
+    }
+    assert.ok(!wt.includes('Ablage'), 'laufende Stoppuhr ist nicht im Bericht');
+    const sect = execFileSync('unzip', ['-p', w.datei, 'word/document.xml']).toString();
+    assert.ok(sect.includes('w:w="11906"') && sect.includes('w:h="16838"'), 'A4 hochkant');
+
+    // ---------- PDF ----------
+    const pd = await erstelle('pdf');
+    assert.strictEqual(pd.name, 'MSD-Taetigkeitsnachweis_2026-03-02_bis_2026-03-20_alle-Schulen.pdf');
+    assert.strictEqual(fs.readFileSync(pd.datei).slice(0, 5).toString(), '%PDF-');
+    if (hatProgramm('pdftotext')) {
+      const pt = execFileSync('pdftotext', ['-layout', pd.datei, '-']).toString('utf8');
+      for (const erwartet of ['MSD-Einsatz im Schuljahr 2025/26', 'Erika Mustermann, Sonderschullehrerin', 'KW 10 vom 02.03. bis 06.03.2026',
+        'Stunden: 6,50 h', '08.00–13.00 Uhr', '+ 1,50 h', 'Wochenarbeitszeit in Zeitstunden: 8,50 h (-31,50 h diese Woche; Saldo gesamt -29,00 h)',
+        'Ferien', 'Diagnostik', 'Summe des Zeitraums', '-65,00 h', 'Seite 1 von']) {
+        assert.ok(pt.includes(erwartet), 'PDF enthält nicht: ' + erwartet + '\n' + pt.slice(0, 600));
+      }
+      assert.ok(!pt.includes('Ablage'));
+    }
+    if (BILDER && hatProgramm('pdftoppm')) {
+      execFileSync('pdftoppm', ['-png', '-r', '80', pd.datei, path.join(BILDER, 'bericht-pdf-' + g.name)]);
+      fs.copyFileSync(w.datei, path.join(BILDER, 'bericht-' + g.name + '.docx'));
+      fs.copyFileSync(x.datei, path.join(BILDER, 'bericht-' + g.name + '.xlsx'));
+    }
+
+    // ---------- Monat und eine Schule: Dateiname und Kopf ----------
+    await page.check('input[name="ber-art"][value="monat"]');
+    await page.selectOption('#ber-monat', '2026-03');
+    await page.selectOption('#ber-schule', SCHULE);
+    const m = await erstelle('word');
+    assert.strictEqual(m.name, 'MSD-Taetigkeitsnachweis_2026-03_GS-Musterstadt.docx');
+    const mt = wordText(m.datei);
+    assert.ok(mt.includes('MSD-Einsatz an der GS Musterstadt im Schuljahr 2025/26'), mt.slice(0, 300));
+    assert.ok(mt.includes('Monat: März 2026'));
+    assert.ok(!mt.includes('Hospitation'), 'andere Schule nicht im Bericht');
+    assert.ok(mt.includes('Wochenarbeitszeit in Zeitstunden an dieser Schule: 6,50 h (alle Schulen: 8,50 h;'), 'Wochenzeile mit Schule');
+    // Woche
+    await page.check('input[name="ber-art"][value="woche"]');
+    await page.selectOption('#ber-woche', '2026-12');
+    await page.selectOption('#ber-schule', '__alle__');
+    const kw = await erstelle('excel');
+    assert.strictEqual(kw.name, 'MSD-Taetigkeitsnachweis_2026-KW12_alle-Schulen.xlsx');
+    // Schuljahr
+    await page.check('input[name="ber-art"][value="schuljahr"]');
+    const sj = await erstelle('pdf');
+    assert.strictEqual(sj.name, 'MSD-Taetigkeitsnachweis_Schuljahr-2025-26_alle-Schulen.pdf');
+    await ctx.close();
+  },
+
+  async 'Bericht offline erstellen'(g) {
+    const { ctx, page } = await neueSeite(g, null, { mitServiceWorker: true });
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await nachtragen(page, { taet: 'Fahrt', datum: new Date().toISOString().slice(0, 10), dauerH: '1', schule: '' });
+    await ctx.setOffline(true);
+    await page.reload();
+    await page.goto(URL_APP + '#bericht');
+    for (const format of ['excel', 'word', 'pdf']) {
+      await page.check('input[name="ber-format"][value="' + format + '"]');
+      const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#ber-erstellen')]);
+      const ziel = path.join(os.tmpdir(), 'offline-' + dl.suggestedFilename());
+      await dl.saveAs(ziel);
+      assert.ok(fs.statSync(ziel).size > 1000, format + ' offline erstellt');
+    }
+    await ctx.close();
+  },
+
   async 'Offline-Betrieb nach dem ersten Laden'(g) {
     const { ctx, page } = await neueSeite(g, null, { mitServiceWorker: true });
     await page.evaluate(() => navigator.serviceWorker.ready);
@@ -436,7 +672,7 @@ const FAELLE = {
     await page.waitForSelector('#woche-titel:has-text("KW")');
     // Offline etwas erfassen
     await page.goto(URL_APP + '#erfassen');
-    await page.selectOption('#uhr-taet', 'Fahrt');
+    await waehleTaet(page, '#uhr-taet', 'Fahrt');
     await page.click('#uhr-start');
     await page.waitForSelector('#uhr-ende', { state: 'visible' });
     const manifest = await page.evaluate(async () => (await fetch('manifest.webmanifest')).json());
@@ -475,7 +711,7 @@ function versionPruefen() {
         assert.deepStrictEqual(seitenFehler, [], 'Fehler auf der Seite');
         ergebnisse.push(['ok', g.name + ': ' + name]);
       } catch (e) {
-        ergebnisse.push(['FEHLER', g.name + ': ' + name + '\n    ' + (e.stack || e.message).split('\n').slice(0, 4).join('\n    ')]);
+        ergebnisse.push(['FEHLER', g.name + ': ' + name + '\n    ' + (e.stack || e.message).split('\n').slice(0, 9).join('\n    ')]);
       }
     }
   }

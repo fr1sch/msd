@@ -4,7 +4,7 @@
  * WICHTIG: Bei jeder Änderung an einer Datei VERSION erhöhen
  * (und APP_VERSION in js/app.js gleich setzen).
  */
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const CACHE = 'msd-zeit-' + VERSION;
 const DATEIEN = [
   './',
@@ -12,7 +12,12 @@ const DATEIEN = [
   'app.css',
   'js/rechnen.js',
   'js/speicher.js',
+  'js/export.js',
   'js/app.js',
+  'lib/xlsx.mini.min.js',
+  'lib/docx.iife.js',
+  'lib/jspdf.umd.min.js',
+  'lib/jspdf.plugin.autotable.min.js',
   'manifest.webmanifest',
   'icons/icon.svg',
   'icons/icon-180.png',

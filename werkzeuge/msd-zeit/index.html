@@ -29,6 +29,9 @@
       <a href="#uebersicht" data-tab="uebersicht">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>
         <span>Übersicht</span></a>
+      <a href="#bericht" data-tab="bericht">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h6"/></svg>
+        <span>Bericht</span></a>
       <a href="#einstellungen" data-tab="einstellungen">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
         <span>Einstellungen</span></a>
@@ -47,10 +50,10 @@
       <section class="karte stoppuhr" id="uhr" aria-labelledby="uhr-titel">
         <h2 id="uhr-titel">Stoppuhr</h2>
         <div id="uhr-bereit">
-          <div class="felder2">
-            <label>Schule <select id="uhr-schule" data-auswahl="schule"></select></label>
-            <label>Tätigkeit <select id="uhr-taet" data-auswahl="taetigkeit"></select></label>
-          </div>
+          <label>Schule <select id="uhr-schule" data-auswahl="schule"></select></label>
+          <div class="neu-zeile" id="uhr-sneu" hidden></div>
+          <fieldset class="feld"><legend>Tätigkeiten <span class="hilfe">(eine oder mehrere)</span></legend>
+            <div class="chips" id="uhr-taet" data-auswahl="taetigkeiten" role="group"></div></fieldset>
           <div class="neu-zeile" id="uhr-neu" hidden></div>
           <button type="button" class="knopf gross primaer" id="uhr-start">Start</button>
         </div>
@@ -100,7 +103,41 @@
       </section>
     </section>
 
-    <!-- 4. Einstellungen -->
+    <!-- 4. Bericht -->
+    <section id="ansicht-bericht" class="ansicht" hidden>
+      <form class="karte" id="bericht-form" novalidate>
+        <h2>Bericht exportieren</h2>
+        <div id="ber-hinweise"></div>
+        <fieldset class="feld"><legend>Zeitraum</legend>
+          <div class="umschalter vier">
+            <label><input type="radio" name="ber-art" value="woche"><span>Woche</span></label>
+            <label><input type="radio" name="ber-art" value="monat" checked><span>Monat</span></label>
+            <label><input type="radio" name="ber-art" value="schuljahr"><span>Schuljahr</span></label>
+            <label><input type="radio" name="ber-art" value="frei"><span>Frei</span></label>
+          </div>
+        </fieldset>
+        <label id="ber-woche-feld" hidden>Woche <select id="ber-woche"></select></label>
+        <label id="ber-monat-feld">Monat <select id="ber-monat"></select></label>
+        <div id="ber-frei-feld" class="felder2" hidden>
+          <label>von <input type="date" id="ber-von"></label>
+          <label>bis <input type="date" id="ber-bis"></label>
+        </div>
+        <label>Schule <select id="ber-schule"></select></label>
+        <fieldset class="feld"><legend>Format</legend>
+          <div class="umschalter">
+            <label><input type="radio" name="ber-format" value="excel"><span>Excel</span></label>
+            <label><input type="radio" name="ber-format" value="word"><span>Word</span></label>
+            <label><input type="radio" name="ber-format" value="pdf" checked><span>PDF</span></label>
+          </div>
+        </fieldset>
+        <p class="leise" id="ber-vorschau" aria-live="polite"></p>
+        <p class="meldung" id="ber-meldung" role="alert" hidden></p>
+        <button type="submit" class="knopf gross primaer" id="ber-erstellen">Bericht erstellen</button>
+        <p class="leise">Am iPhone öffnet sich das Teilen-Menü (z. B. „In Dateien sichern“), am Laptop wird die Datei heruntergeladen.</p>
+      </form>
+    </section>
+
+    <!-- 5. Einstellungen -->
     <section id="ansicht-einstellungen" class="ansicht" hidden></section>
   </main>
 
@@ -114,6 +151,7 @@
 
   <script src="js/rechnen.js"></script>
   <script src="js/speicher.js"></script>
+  <script src="js/export.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
