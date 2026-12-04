@@ -6,8 +6,12 @@ Sonderpädagogischen Dienst, MSD).
 ## Werkzeuge für die Lehrkraft (/werkzeuge/)
 
 Im Ordner `/werkzeuge/` liegen Werkzeuge, die nur die Lehrkraft selbst
-benutzt (zum Beispiel `werkzeuge/msd-zeit/`, die MSD-Zeiterfassung). Es sind
-keine Schüler-Apps. Für sie gelten diese Ausnahmen:
+benutzt. Es sind keine Schüler-Apps. Für sie gelten diese Ausnahmen:
+
+> **MSD-Zeiterfassung umgezogen:** Sie wird jetzt im Projekt
+> `werkzeuge-schule/msd-zeit` gepflegt (https://werkzeuge-schule.github.io/msd-zeit/).
+> `werkzeuge/msd-zeit/` hier ist nur noch eine alte Kopie mit Umzugshinweis –
+> dort keine neuen Funktionen mehr einbauen.
 
 - **Gestaltung:** Die Gestaltungsregeln für Schüler-Apps (Symbole, Vorlesen,
   Zahnrad mit 2 s Halten, 80-px-Knöpfe, Querformat) gelten hier nicht.

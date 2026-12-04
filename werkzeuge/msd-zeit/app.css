@@ -280,3 +280,10 @@ fieldset.feld legend { font-weight: 600; font-size: 16px; padding: 0; margin-bot
 #ueb-tab th small { display: block; font-weight: 400; color: var(--leise); font-size: 16px; }
 #ueb-tab th small.grund { color: #7a5200; }
 .knopf:disabled { opacity: 0.6; cursor: default; }
+
+/* Umzugshinweis (nur an der alten Adresse) */
+.hinweis.umzug { display: block; margin: 12px 0; padding: 14px 16px; }
+.hinweis.umzug h2 { margin: 0 0 6px; }
+.hinweis.umzug ol { padding-left: 1.3em; margin: 0 0 8px; }
+.hinweis.umzug li { margin-bottom: 4px; }
+.hinweis.umzug .knopfreihe { flex-wrap: wrap; }

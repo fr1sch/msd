@@ -1,5 +1,10 @@
 # MSD-Zeiterfassung (MSD-Zeit)
 
+> **Umgezogen:** Die App liegt jetzt unter **https://werkzeuge-schule.github.io/msd-zeit/**
+> (Projekt `werkzeuge-schule/msd-zeit`). Neue Versionen gibt es nur noch dort.
+> Diese alte Kopie zeigt oben einen Umzugshinweis und kann gelöscht werden, sobald
+> niemand sie mehr benutzt.
+
 Ein Werkzeug **nur für die Lehrkraft** im Mobilen Sonderpädagogischen Dienst
 (MSD) in Bayern. Damit erfasst du deine Arbeitszeit schnell, auch unterwegs
 am iPhone. Plus- und Minusstunden werden automatisch berechnet. Die App läuft

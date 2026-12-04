@@ -669,6 +669,8 @@ const FAELLE = {
     await page.reload();
     await page.waitForSelector('#uhr-start', { state: 'visible' });
     assert.ok(await page.isVisible('#hinweis-neu'), 'Hinweis auf die Kurzanleitung bei leerer App');
+    assert.ok(await page.isVisible('#hinweis-umzug'), 'Umzugshinweis an der alten Adresse');
+    assert.strictEqual(await page.getAttribute('#umzug-link', 'href'), 'https://werkzeuge-schule.github.io/msd-zeit/');
     await page.goto(URL_APP + '#woche');
     await page.waitForSelector('#woche-titel:has-text("KW")');
     // Offline etwas erfassen

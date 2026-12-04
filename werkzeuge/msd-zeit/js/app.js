@@ -9,7 +9,7 @@
   const S = window.MSDSpeicher;
 
   /** Muss zur Konstante VERSION in sw.js passen. */
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.2.1';
   const DATEI_FORMAT = 'msd-zeit-uebertragung';
 
   const STANDARD_TAETIGKEITEN = [
@@ -1587,6 +1587,8 @@
     if (zustand.geraet.zuletztSchule !== undefined) fuelleAuswahl($('#nt-schule'), zustand.geraet.zuletztSchule);
 
     $('#uhr-start').addEventListener('click', uhrStart);
+    // Alte Adresse: Umzugshinweis (siehe index.html)
+    if ($('#umzug-export')) $('#umzug-export').addEventListener('click', exportieren);
     $('#uhr-pause').addEventListener('click', uhrPause);
     $('#uhr-wechseln').addEventListener('click', uhrWechseln);
     $('#uhr-ende').addEventListener('click', () => uhrEnde());
