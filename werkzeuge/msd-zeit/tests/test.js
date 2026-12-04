@@ -668,6 +668,7 @@ const FAELLE = {
     await ctx.setOffline(true);
     await page.reload();
     await page.waitForSelector('#uhr-start', { state: 'visible' });
+    assert.ok(await page.isVisible('#hinweis-neu'), 'Hinweis auf die Kurzanleitung bei leerer App');
     await page.goto(URL_APP + '#woche');
     await page.waitForSelector('#woche-titel:has-text("KW")');
     // Offline etwas erfassen
@@ -679,6 +680,13 @@ const FAELLE = {
     assert.strictEqual(manifest.short_name, 'MSD-Zeit');
     const icon = await page.evaluate(async () => (await fetch('icons/icon-512.png')).status);
     assert.strictEqual(icon, 200);
+    // Kurzanleitung: Hinweis bei leerer App, Link in den Einstellungen, offline erreichbar
+    await page.goto(URL_APP + '#einstellungen');
+    await page.click('#link-anleitung');
+    await page.waitForSelector('h1:has-text("Kurzanleitung MSD-Zeiterfassung")');
+    assert.ok((await page.textContent('#datenschutz')).includes('nur auf deinem Gerät'));
+    await page.click('text=‹ Zur App');
+    await page.waitForSelector('#uhr-ende', { state: 'visible' });
     await ctx.close();
   },
 };

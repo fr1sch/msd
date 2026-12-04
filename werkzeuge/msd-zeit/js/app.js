@@ -9,7 +9,7 @@
   const S = window.MSDSpeicher;
 
   /** Muss zur Konstante VERSION in sw.js passen. */
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const DATEI_FORMAT = 'msd-zeit-uebertragung';
 
   const STANDARD_TAETIGKEITEN = [
@@ -776,6 +776,8 @@
   }
 
   function renderErinnerung() {
+    const neu = $('#hinweis-neu');
+    if (neu) neu.hidden = zustand.eintraege.length > 0;
     const el = $('#erinnerung-sicherung');
     if (!sicherungFaellig()) { el.innerHTML = ''; return; }
     const text = zustand.geraet.letzteSicherung
@@ -949,6 +951,9 @@
     const ue = e.uebertragStunden || 0;
     const zahl = (z) => (z === null || z === undefined ? '' : String(z).replace('.', ','));
     $('#ansicht-einstellungen').innerHTML =
+      '<section class="karte"><h2>Kurzanleitung</h2>' +
+      '<p>Installieren, einrichten, erfassen, sichern – alles Wichtige auf einer Seite.</p>' +
+      '<a class="knopf breit" id="link-anleitung" href="anleitung.html">Kurzanleitung öffnen</a></section>' +
       '<form class="karte" id="einst-form" novalidate>' +
       '<h2>Einstellungen</h2>' +
       '<h3>Persönliche Angaben</h3>' +
@@ -997,7 +1002,9 @@
       '<div class="info-zeile"><span>Version</span><span>' + APP_VERSION + '</span></div>' +
       '<div class="info-zeile"><span>Speicher dauerhaft</span><span id="info-dauerhaft">' +
       (zustand.dauerhaft ? 'ja' : 'nicht bestätigt') + '</span></div>' +
-      '<p class="leise">Alle Daten bleiben nur in diesem Gerät. Nichts wird an einen Server geschickt.</p></section>';
+      '<p class="leise">Alle Daten bleiben nur in diesem Gerät. Nichts wird an einen Server geschickt.</p>' +
+      '<p class="leise">Freie Software unter der MIT-Lizenz. Export mit SheetJS (Apache-2.0), docx, jsPDF und ' +
+      'jsPDF-AutoTable (MIT).</p></section>';
 
     $('#einst-form').addEventListener('submit', einstFormSpeichern);
     const schNeu = async () => {

@@ -6,6 +6,12 @@ am iPhone. Plus- und Minusstunden werden automatisch berechnet. Die App läuft
 als installierbare Web-App (PWA) auf iPhone und Laptop und funktioniert nach
 dem ersten Laden komplett offline.
 
+## Kurzanleitung
+In der App gibt es eine Kurzanleitung (`anleitung.html`): erreichbar unter
+**Einstellungen → Kurzanleitung öffnen** und, solange noch keine Einträge da sind,
+über einen Hinweis auf der Startseite. Sie funktioniert auch offline und eignet sich
+zum Weitergeben an Kolleg:innen.
+
 ## Installation
 
 **iPhone (Safari)**
@@ -145,6 +151,8 @@ automatisch übernommen, auch beim Einlesen älterer Übertragungsdateien.
 | Datei | Inhalt |
 |---|---|
 | `index.html` | die Seite |
+| `anleitung.html` | Kurzanleitung |
+| `LICENSE` | Lizenz (MIT) |
 | `app.css` | Gestaltung |
 | `js/rechnen.js` | Rechnen und Formatieren (ohne Bildschirm) |
 | `js/speicher.js` | Speicher im Gerät (IndexedDB) |
@@ -158,7 +166,8 @@ automatisch übernommen, auch beim Einlesen älterer Übertragungsdateien.
 Tests starten: `node werkzeuge/msd-zeit/tests/test.js`
 
 ## Lizenzen
-- Die App selbst und das Uhr-Symbol wurden für dieses Werkzeug erstellt.
+- Die App selbst und das Uhr-Symbol stehen unter der **MIT-Lizenz** (Datei `LICENSE`).
+  Andere dürfen sie nutzen, kopieren und verändern, wenn der Lizenzhinweis erhalten bleibt.
 - Für den Bericht liegen diese fertigen Bibliotheken als Dateien im Ordner `lib/`
   (kein Laden aus dem Internet); die Lizenztexte liegen daneben:
 

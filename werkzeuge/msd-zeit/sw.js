@@ -4,11 +4,12 @@
  * WICHTIG: Bei jeder Änderung an einer Datei VERSION erhöhen
  * (und APP_VERSION in js/app.js gleich setzen).
  */
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CACHE = 'msd-zeit-' + VERSION;
 const DATEIEN = [
   './',
   'index.html',
+  'anleitung.html',
   'app.css',
   'js/rechnen.js',
   'js/speicher.js',
@@ -48,12 +49,12 @@ self.addEventListener('fetch', (ev) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   ev.respondWith((async () => {
     const cache = await caches.open(CACHE);
+    const treffer = await cache.match(req, { ignoreSearch: true });
+    if (treffer) return treffer;
     if (req.mode === 'navigate') {
       const seite = await cache.match('index.html');
       if (seite) return seite;
     }
-    const treffer = await cache.match(req, { ignoreSearch: true });
-    if (treffer) return treffer;
     return fetch(req);
   })());
 });
